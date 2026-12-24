@@ -1,8 +1,8 @@
-import { config, cycleLength, foods, stallUnlocks, type Food, type Stat } from './config'
+import { config, cycleLength, foods, stallUnlocks, type Food, type Skill } from './config'
 
 export type Progress = {
   cash: number, tables: number, helpers: Food[], drinks: boolean, skewers: boolean,
-  levels: Record<Stat, number>, clock: number
+  levels: Record<Skill, number>, clock: number
 }
 
 let lastSave: string | null
@@ -28,7 +28,7 @@ export function saveAudio(settings: AudioPreferences) {
 export function load(): Progress {
   const progress: Progress = {
     cash: 0, tables: 1, helpers: [], drinks: false, skewers: false, clock: 0,
-    levels: { speed: 0, capacity: 0 }
+    levels: { speed: 0, capacity: 0, waiters: 0 }
   }
   try {
     lastSave = localStorage.getItem(config.saveKey)
@@ -46,6 +46,9 @@ export function load(): Progress {
         return roster.includes(food) && (!unlock || progress[unlock])
       })
     }
+    const waiters = data.levels?.waiters
+    if (Number.isInteger(waiters) && waiters >= 0 && waiters <= config.upgrades.waiters.costs.length)
+      progress.levels.waiters = waiters
     if (Number.isFinite(data.clock) && data.clock >= 0) progress.clock = data.clock % cycleLength
     // Refund removed levels once. The next snapshot contains only the retained upgrades.
     const retired = config.retiredCosts

@@ -8,6 +8,7 @@ const { module: { FollowCamera } } = await runnerImport('./src/camera.ts')
 const { module: { config, foods, layout, skills } } = await runnerImport('./src/config.ts')
 const { module: { Stall } } = await runnerImport('./src/stalls.ts')
 const { module: { Helpers } } = await runnerImport('./src/helper.ts')
+const { module: { Waiters } } = await runnerImport('./src/waiters.ts')
 const { module: { Player } } = await runnerImport('./src/player.ts')
 
 function game(snapshot = {}) {
@@ -23,7 +24,7 @@ function game(snapshot = {}) {
 
 test('legacy progress, independent drink unlock and reload', () => {
   const economy = game({ cash: 300, table: true, helper: true })
-  assert.deepEqual(economy.progress.levels, { speed: 0, capacity: 0 })
+  assert.deepEqual(economy.progress.levels, { speed: 0, capacity: 0, waiters: 0 })
   assert.equal(economy.purchase('drinks'), true)
   assert.equal(economy.purchase('drinks'), false)
   const saved = new Economy().progress
@@ -37,31 +38,112 @@ test('legacy progress, independent drink unlock and reload', () => {
 
 test('legacy saves retain staff and recover retired upgrade costs once', () => {
   const economy = game({ cash: 7, table: true, helper: true, levels: {speed:4,capacity:4,cooking:3} })
-  assert.deepEqual(economy.progress.levels, {speed:3,capacity:3})
-  assert.equal(economy.level('recruiter'),1)
+  assert.deepEqual(economy.progress.levels, {speed:3,capacity:3,waiters:0})
+  assert.deepEqual(economy.progress.helpers,['noodles'])
   assert.equal(economy.progress.cash,7+260+280+50+100+175)
   economy.persist()
   assert.deepEqual(new Economy().progress,economy.progress)
 })
 
-test('stall and recruiter purchases share one roster, prerequisite and price', () => {
-  assert.equal(game({cash:100}).purchase('recruiter'),false)
-  assert.equal(game({cash:99,table:true}).purchase('recruiter'),false)
+test('stall helpers and waiter hires have independent prices, limits and saves', () => {
+  assert.equal(game({cash:100}).hireHelper('noodles'),false)
+  assert.equal(game({cash:99,table:true}).hireHelper('noodles'),false)
+  assert.equal(game({cash:99}).purchase('waiters'),false)
   const economy = game({cash:300,tables:2,drinks:true})
-  assert.equal(economy.purchase('recruiter','skewer'),false)
-  assert.equal(economy.purchase('recruiter','drink'),true)
-  assert.equal(economy.purchase('recruiter','drink'),false)
+  assert.equal(economy.hireHelper('skewer'),false)
+  assert.equal(economy.hireHelper('drink'),true)
+  assert.equal(economy.hireHelper('drink'),false)
   assert.equal(economy.progress.cash,200)
-  assert.equal(economy.nextHire,'noodles')
-  assert.equal(economy.purchase('recruiter'),true)
-  assert.equal(economy.purchase('recruiter'),false)
+  assert.equal(economy.hireHelper('noodles'),true)
+  assert.equal(economy.level('waiters'),0)
   assert.equal(economy.progress.cash,100)
-  assert.equal(new Economy().level('recruiter'),2)
+  assert.equal(economy.purchase('waiters'),true)
+  const saved = new Economy()
+  assert.equal(saved.progress.cash,0)
+  assert.equal(saved.level('waiters'),1)
+  assert.deepEqual(saved.progress.helpers,['noodles','drink'])
   const stalls = Object.fromEntries(foods.map(food=>[food,new Stall(food)]))
   new Helpers().update(5,economy.progress.helpers,stalls)
   assert.equal(stalls.noodles.take(),true)
   assert.equal(stalls.drink.take(),true)
   assert.equal(stalls.skewer.take(),false)
+})
+
+function service(snapshot, count) {
+  const map = layout(1280,760)
+  const economy = game({ cash:0, ...snapshot })
+  const customers = new Customers(map,economy)
+  const helpers = new Helpers(), waiters = new Waiters()
+  const stalls = Object.fromEntries(foods.map(food => [food, new Stall(food)]))
+  const sales = []
+  for (let i=0; i<count; i++) waiters.hire(map)
+  function tick(frames) {
+    for (let i=0;i<frames;i++) {
+      customers.update(1/60,map)
+      helpers.update(1/60,economy.progress.helpers,stalls)
+      waiters.update(1/60,map,customers.orders,stalls,economy.progress.helpers,(guest,tray)=>{
+        const sale = customers.deliver(guest,tray)
+        assert.ok(sale)
+        if (sale.amount) sales.push({id:guest.id,...sale})
+      })
+    }
+  }
+  return { map, customers, economy, stalls, waiters, sales, tick }
+}
+
+test('three waiters collect all foods, share combos, and pay once per customer', () => {
+  const { customers,waiters,sales,tick } = service({tables:4,drinks:true,skewers:true,helpers:foods},3)
+  const initial = customers.orders
+  tick(1)
+  assert.deepEqual(waiters.crew.map(w=>w.job.food),['skewer','drink','noodles'])
+  tick(60*15)
+  assert.equal(new Set(sales.map(s=>s.id)).size,sales.length)
+  assert.deepEqual(initial.map(g=>sales.find(s=>s.id===g.id)?.amount),[35,18,36,10])
+  assert.ok(sales.find(s=>s.id===initial[2].id).bonus)
+})
+
+test('without a cook, a waiter takes a real prepared dish and serves it during rush', () => {
+  const { waiters,stalls,economy,tick } = service({clock:config.day.duration},1)
+  tick(180)
+  assert.equal(waiters.crew[0].job,undefined)
+  assert.equal(economy.progress.cash,0)
+  stalls.noodles.prepare(config.time.gather + config.time.cook)
+  tick(1)
+  assert.equal(waiters.collecting('noodles'),true)
+  tick(60)
+  assert.deepEqual(waiters.crew[0].tray,['noodles'])
+  assert.equal(stalls.noodles.elapsed,0)
+  tick(120)
+  assert.equal(economy.progress.cash,15)
+})
+
+test('manual delivery wins a race and the waiter redirects the dish to another table', () => {
+  const { customers,waiters,stalls,economy,tick } = service({tables:2},1)
+  const [first,second] = customers.orders
+  stalls.noodles.prepare(3)
+  tick(60)
+  assert.deepEqual(waiters.crew[0].tray,['noodles'])
+  assert.equal(customers.deliver(first,['noodles']).amount,10)
+  assert.equal(customers.deliver(first,['noodles']),undefined)
+  tick(1)
+  assert.equal(waiters.crew[0].job.guest,second)
+  tick(120)
+  assert.ok(second.eating>0)
+  assert.equal(economy.progress.cash,20)
+})
+
+test('a customer leaving mid-delivery cancels the reservation without a payout', () => {
+  const { customers,waiters,stalls,economy,tick } = service({},1)
+  const [first] = customers.orders
+  stalls.noodles.prepare(3)
+  tick(60)
+  assert.deepEqual(waiters.crew[0].tray,['noodles'])
+  first.patience=0
+  tick(1)
+  assert.equal(waiters.crew[0].job,undefined)
+  assert.equal(customers.deliver(first,['noodles']),undefined)
+  tick(180)
+  assert.equal(economy.progress.cash,0)
 })
 
 test('each table seats a customer, is reachable, and remains open on reload', () => {
@@ -118,8 +200,9 @@ test('skewers cost 400, sell for 35, and do not require the drinks stall', () =>
 
 test('all three upgrade tracks cap at three levels and persist', () => {
   let balance = 5000
-  const economy = game({cash:balance,tables:2,drinks:true,skewers:true})
-  assert.deepEqual(skills,['speed','capacity','recruiter'])
+  const economy = game({cash:balance,tables:2,drinks:true,skewers:true,helpers:foods})
+  assert.deepEqual(skills,['speed','capacity','waiters'])
+  assert.equal(economy.level('waiters'),0)
   for (const key of skills) {
     assert.equal(config.upgrades[key].costs.length,3)
     for (const cost of config.upgrades[key].costs) {
@@ -166,10 +249,10 @@ test('bounded, time-based camera and invertible controls in both orientations', 
     const camera = new FollowCamera()
     camera.follow(map,map.start)
     const before = {...camera.scroll}
-    camera.follow(map,map.recruiter,1/60)
-    assert.ok(camera.scroll.x>before.x && camera.scroll.x<map.recruiter.x)
-    assert.ok(camera.scroll.y>before.y && camera.scroll.y<map.recruiter.y)
-    for (const pos of [...Object.values(map.counters),...map.tables,map.recruiter,map.speed]) {
+    camera.follow(map,map.waiters,1/60)
+    assert.ok(camera.scroll.x>before.x && camera.scroll.x<map.waiters.x)
+    assert.ok(camera.scroll.y>before.y && camera.scroll.y<map.waiters.y)
+    for (const pos of [...Object.values(map.counters),...map.tables,map.waiters,map.speed]) {
       camera.follow(map,pos)
       assert.ok(Math.abs(camera.scroll.x) <= (map.width-map.w)/2)
       assert.ok(camera.scroll.y>=0 && camera.scroll.y<=map.height-map.h)

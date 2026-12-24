@@ -8,6 +8,7 @@ export type Customer = {
   eating: number, walking: boolean, motion: Motion, id: number
   order: Food[], remaining: Food[]
 }
+export type Order = Customer & { seat: number }
 
 const species: Animal[] = ['cat', 'duck', 'hedgehog']
 
@@ -100,8 +101,24 @@ export class Customers {
     })
   }
 
+  // The raccoon and waiters use the same handoff, including split orders.
+  deliver(guest: Order, tray: Food[]) {
+    if (!this.guests.includes(guest) || guest.eating > 0 || guest.walking) return
+    const before = guest.remaining.length
+    for (const food of [...guest.remaining]) {
+      const index = tray.indexOf(food)
+      if (index < 0) continue
+      tray.splice(index, 1)
+      guest.remaining.splice(guest.remaining.indexOf(food), 1)
+    }
+    if (guest.remaining.length === before) return
+    if (guest.remaining.length) return { amount: 0, bonus: false }
+    guest.eating = config.time.eat
+    return this.economy.sell(guest.order)
+  }
+
   get orders() {
-    return this.guests.filter((g): g is Customer & { seat: number } =>
+    return this.guests.filter((g): g is Order =>
       g.seat !== null && !g.walking && g.eating <= 0)
       .sort((a, b) => a.patience - b.patience)
   }

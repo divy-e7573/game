@@ -9,14 +9,15 @@ export const stallUnlocks = { noodles: undefined, drink: 'drinks', skewer: 'skew
 
 export const config = {
   price: { table: [50, 100, 150], drinks: 200, skewers: 400 },
+  helperCost: 100,
   pay: { noodles: 10, drink: 18, skewer: 35, combo: 8 },
   upgrades: {
     speed: { label: 'Move speed', costs: [45, 90, 165], values: [290, 330, 375, 425] },
     capacity: { label: 'Carry limit', costs: [60, 120, 190], values: [1, 2, 3, 4] },
-    recruiter: { label: 'Helper recruiter', costs: [100, 100, 100] }
+    waiters: { label: 'Hire waiter', costs: [100, 200, 300] }
   },
   retiredCosts: { cooking: [50, 100, 175, 265], speed: 260, capacity: 280 },
-  speed: { customer: 205 },
+  speed: { customer: 205, waiter: 285 },
   day: { duration: 65, queue: 2, arrive: 4.6, pay: 1 },
   night: { duration: 50, queue: 4, arrive: 1.65, pay: 1.5 },
   // Only recipes whose counters are open enter the rotation.
@@ -51,14 +52,16 @@ export const config = {
     width: 2520, height: 1340, left: -1080, right: 1080, top: 365, bottom: 1120,
     stall: point(-212,420), drinks: point(-570,420), skewers: point(-928,420),
     tables: [point(214,408), point(225,678), point(615,535), point(626,805)],
-    start: point(-48,495), speed: point(-275,963), capacity: point(0,963), recruiter: point(275,963),
+    start: point(-48,495), speed: point(-275,963), capacity: point(0,963), waiters: point(275,963),
+    waiterPosts: [point(-122,682), point(-240,682), point(-358,682)],
+    pickupOffset: point(65,42), aisle: [point(108,517), point(412,517)],
     queueStart: point(385,310), queueSpacing: point(140,-5), chairOffset: 53, entrance: point(1135,290)
   },
   saveKey: 'lantern-alley.v1'
 } as const
 
 export type Skill = keyof typeof config.upgrades
-export type Stat = Exclude<Skill, 'recruiter'>
+export type Stat = Exclude<Skill, 'waiters'>
 export type Upgrade = Skill | keyof typeof config.price
 export const skills = Object.keys(config.upgrades) as Skill[]
 export const cycleLength = config.day.duration + config.night.duration

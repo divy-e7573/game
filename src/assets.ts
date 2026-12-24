@@ -10,6 +10,7 @@ const navy = '#211e3c', teal = '#55efd2'
 type Paint = string | CanvasGradient
 type Sprite = Animal | 'raccoon' | 'panda'
 type Mood = 'normal' | 'happy' | 'sad'
+type Purchase = Upgrade | 'helper'
 type Pose = Pick<Motion, 'strength' | 'facing' | 'stride' | 'vertical'>
 const tau = Math.PI * 2
 const rest: Pose = { strength: 0, facing: -1, stride: 0, vertical: 0 }
@@ -26,7 +27,7 @@ export class Assets {
   private stamps = new Map<string, HTMLCanvasElement>()
   private lights: { x: number, y: number, size: number }[] = []
   private payments: { pos: Point, start: number, amount: number, bonus: boolean }[] = []
-  private unlock?: { item: Upgrade, pos: Point, start: number, hire?: Food }
+  private unlock?: { item: Purchase, pos: Point, start: number, hire?: Food }
   private hireButton?: { food: Food, center: Point }
   private pausedFrame = false
   private audioNotice?: { label: string, end: number }
@@ -62,7 +63,7 @@ export class Assets {
     this.payments.push({ pos, amount, bonus, start: this.scene.elapsed })
   }
 
-  purchase(item: Upgrade, pos: Point, hire?: Food) {
+  purchase(item: Purchase, pos: Point, hire?: Food) {
     this.unlock = { item, pos, hire, start: this.scene.elapsed }
   }
 
@@ -723,6 +724,54 @@ export class Assets {
     }
   }
 
+  private frogFace(blink = false) {
+    this.stamp('frog',106,84,()=>{
+      for(const i of [-1,1]) this.oval(i*24,-17,18,19,'#77ce6b',ink,4)
+      this.box(-44,-20,88,52,25,'#77ce6b',ink,4)
+      this.oval(0,15,37,15,'#dbf5a7')
+      for(const i of [-1,1]) {
+        this.oval(i*24,-17,14,15,cream)
+        this.oval(i*30,7,7,4,'#ff9183')
+      }
+      this.line(ink,3,-10,8,-5,12,5,12,10,8)
+      for(const i of [-1,1]) this.oval(i*5,0,1.6,2,'#397651')
+    })
+    for (const i of [-1,1]) {
+      const x = i*24+2
+      this.oval(x,-16,8,blink?1.5:10,ink)
+      if(!blink) this.oval(x-2,-20,3,3,cream)
+    }
+  }
+
+  private waiter(index: number, pose: Pose, carrying?: Food) {
+    const time = this.scene.elapsed + index*.57
+    const phase = tau*pose.stride
+    const step = Math.sin(phase)*pose.strength
+    const bob = (1-Math.cos(phase*2))*3*pose.strength + Math.sin(tau*time/config.time.breathe)*1.5
+    const tie = ['#f45652','#4dc8eb','#ffbf43'][index]
+    this.c.scale(pose.facing,1)
+    for(const i of [-1,1]) {
+      const foot = i*14 + i*Math.cos(phase)*pose.strength*6
+      this.oval(foot,-5-Math.max(0,i*step)*9,13,7,'#80d46e',ink,3,i*step*.35)
+    }
+    this.c.translate(0,-bob)
+    this.box(-26,-48,52,41,14,navy,ink,4)
+    this.path([-19,-43,19,-43,8,-17,-8,-17],cream,ink,2)
+    this.at(2,-69,()=>this.frogFace(time%config.time.blink<config.time.blinkLength),1,step*.05)
+    for(const i of [-1,1]) {
+      this.path([0,-34,i*13,-41,i*13,-27],tie,ink,2)
+      this.oval(i*27,-23+step*6*i,8,11,'#80d46e',ink,3)
+    }
+    this.oval(0,-34,5,5,tie,ink,2)
+    if (carrying) this.at(34,-26+step*2,()=>{
+      this.oval(0,1,33,7,'#bb7043',ink,3)
+      this.oval(0,-2,33,6,gold,ink,2)
+      this.food(carrying,0,-16,carrying==='drink'?.95:1.1)
+      this.oval(-13,6,9,6,'#80d46e',ink,2)
+      if (carrying==='noodles') this.steam(0,-33,.45)
+    },1,step*.07)
+  }
+
   private steam(x: number,y: number,scale: number) {
     this.at(x,y,()=>{
       for(let i=0;i<3;i++){
@@ -816,12 +865,11 @@ export class Assets {
     if (Math.abs(screen.x)>w/2+110 || screen.y < -110 || screen.y>h+110) return
     const skill = skills.find(key => key===item)
     const price = economy.cost(item)
-    const locked = item==='recruiter' && price===undefined && economy.level(item)<config.upgrades.recruiter.costs.length
     const ready = economy.canBuy(item)
-    const color = locked ? '#c2bbdc' : ready ? gold : skill ? '#efc0ff' : teal
+    const color = ready ? gold : skill ? '#efc0ff' : teal
     this.at(pos.x,pos.y,()=>{
       this.glow(0,0,105,ready?'#ffbd3150':'#47e7df1a')
-      this.oval(0,5,96,46,locked?'#2521437d':'#19526691')
+      this.oval(0,5,96,46,'#19526691')
       this.c.setLineDash([13,9])
       this.oval(0,2,96,46,'',color,4)
       this.c.setLineDash([])
@@ -831,7 +879,7 @@ export class Assets {
       if (!skill && Math.abs(player.pos.x - pos.x)<123 && dy > -56 && dy < 158) {
         this.c.translate(0,item==='table'?-145:-122)
       }
-      const half = item==='recruiter'?104:88
+      const half = item==='waiters'?104:88
       this.box(-half,-49,half*2,75,20,skill?'#302947f5':'#133949f5',color,3)
       if(skill) {
         const level = economy.level(skill)
@@ -839,7 +887,7 @@ export class Assets {
         this.text(spec.label,0,-24,22,color)
         this.box(-70,-84,140,32,15,navy,color,2)
         this.text('Lv '+level+' / '+spec.costs.length,0,-67,18,cream)
-        if (skill==='recruiter' && economy.nextHire) this.food(economy.nextHire,-60,7,.59)
+        if (skill==='waiters') this.at(-62,6,()=>this.frogFace(),.38)
       } else if(item==='drinks' || item==='skewers') {
         this.food(item==='drinks'?'drink':'skewer',-55,-21,.62)
         this.text(item==='drinks'?'Drinks':'Skewers',15,-22,22,color)
@@ -852,8 +900,7 @@ export class Assets {
       if(price!==undefined) {
         this.coin(-23,7,.57)
         this.text(String(price),14,8,23,cream)
-      } else if(locked) this.text(economy.progress.tables<2?'Buy table 2 first':'Open a new stall',0,7,17,cream)
-      else this.text('MAX',0,7,20,gold)
+      } else this.text('MAX',0,7,20,gold)
     })
   }
 
@@ -869,7 +916,7 @@ export class Assets {
     const center = cameraView.toScreen(point(pos.x,pos.y-142))
     if (center.y < (map.portrait?182:116) || Math.abs(center.x)>map.w/2+100) return
     this.hireButton = { food, center }
-    const color = economy.canBuy('recruiter') ? gold : teal
+    const color = economy.progress.cash >= config.helperCost ? gold : teal
     const shortcut = this.scene.nearHire===food && !navigator.maxTouchPoints
     this.at(center.x,center.y,()=>{
       for(const i of [-1,1]) this.line(ink,4,i*64,-39,i*64,-21)
@@ -878,7 +925,7 @@ export class Assets {
       this.at(-72,17,()=>this.actor('panda',rest,-3),.28)
       this.text('Hire',shortcut?-30:-24,1,20,color)
       this.coin(shortcut?3:16,1,.52)
-      this.text(String(economy.cost('recruiter')),shortcut?36:52,1,20)
+      this.text(String(config.helperCost),shortcut?36:52,1,20)
       if (shortcut) {
         this.box(60,-13,25,26,5,'#514260',cream,1.5)
         this.text('H',72,1,16)
@@ -950,7 +997,7 @@ export class Assets {
     if(this.unlock) {
       const item = this.unlock.item
       const { x,y } = this.scene.cameraView.toScreen(this.unlock.pos)
-      const label = item==='recruiter'?'Helper hired!':item==='table'?'Table open!':
+      const label = item==='helper'?'Helper hired!':item==='waiters'?'Waiter hired!':item==='table'?'Table open!':
         item==='drinks'?'Drinks open!':item==='skewers'?'Skewers open!':
         config.upgrades[item].label+' Lv '+this.scene.economy.level(item)
       const age = elapsed - this.unlock.start
@@ -1174,6 +1221,15 @@ export class Assets {
       const guest = customers.guests.find(g=>g.seat===i)
       const served = guest?.order.filter(food=>!guest.remaining.includes(food)) ?? []
       layers.push({ depth:pos.y-14, render:()=>this.table(pos,served,this.unlock?.pos===pos?pop:1) })
+    })
+    const crew = this.scene.waiters.crew
+    crew.forEach(({pos,motion,tray},i)=>{
+      if (Math.abs(pos.x-scroll.x)>w/2+75 || pos.y<scroll.y-20 || pos.y>scroll.y+h+115) return
+      const scale = this.unlock?.item==='waiters' && i===crew.length-1 ? pop : 1
+      layers.push({ depth:pos.y, render:()=>{
+        this.oval(pos.x,pos.y,36*scale,10*scale,'#17152e82')
+        this.at(pos.x,pos.y,()=>this.waiter(i,motion,tray[0]),.8*scale)
+      }})
     })
     const p = player.pos
     layers.push({ depth:p.y, render:()=>{

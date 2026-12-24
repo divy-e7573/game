@@ -2,9 +2,10 @@ import { Scene, type Input } from 'phaser'
 import { config, distance, foods, layout, point, skills, type Food, type Layout, type Point, type Upgrade } from './config'
 import { Assets } from './assets'
 import { Player } from './player'
-import { Customers } from './customers'
+import { Customers, type Order } from './customers'
 import { Economy } from './economy'
 import { Helpers } from './helper'
+import { Waiters } from './waiters'
 import { Stall } from './stalls'
 import { FollowCamera } from './camera'
 import { MarketAudio, type Channel } from './audio'
@@ -22,6 +23,7 @@ export class Market extends Scene {
   readonly ads = new AdsService(this.audio)
   stalls = { noodles: new Stall('noodles'), drink: new Stall('drink'), skewer: new Stall('skewer') }
   private helpers = new Helpers()
+  readonly waiters = new Waiters()
   elapsed = 0
   paused = false
   buying?: Upgrade
@@ -38,6 +40,7 @@ export class Market extends Scene {
     this.player = new Player(this.map)
     this.cameraView.follow(this.map, this.player.pos)
     this.customers = new Customers(this.map, this.economy)
+    for (let i = 0; i < this.economy.level('waiters'); i++) this.waiters.hire(this.map)
     this.assets = new Assets(this)
     this.audio.attach()
     this.scale.on('resize', this.resize, this)
@@ -163,8 +166,8 @@ export class Market extends Scene {
   }
 
   private hire(food: Food) {
-    if (!this.economy.purchase('recruiter', food)) return
-    this.assets.purchase('recruiter', this.map.counters[food], food)
+    if (!this.economy.hireHelper(food)) return
+    this.assets.purchase('helper', this.map.counters[food], food)
     this.audio.play('purchase')
   }
 
@@ -172,18 +175,22 @@ export class Market extends Scene {
     const { economy, map, player, customers } = this
     const { tray } = player
     const orders = customers.orders
-    const match = orders.find(g => g.remaining.some(food => tray.includes(food)))
-    if (match) return {
-      text: 'Deliver the order', target: map.tables[match.seat],
-      food: match.remaining.find(food => tray.includes(food))
+    let pending: Food | undefined
+    for (const guest of orders) {
+      for (const food of guest.remaining) {
+        if (this.waiters.assigned(guest, food)) continue
+        if (tray.includes(food)) return { text: 'Deliver the order', target: map.tables[guest.seat], food }
+        pending ??= food
+      }
     }
     if (economy.canBuy('skewers')) return { text: 'Open the skewer stall', target: map.skewers, food: 'skewer' }
     if (economy.canBuy('drinks')) return { text: 'Open the drink stall', target: map.drinks, food: 'drink' }
     if (economy.canBuy('table')) return { text: 'Buy table ' + (economy.progress.tables + 1), target: this.pad('table') }
-    if (!orders.length && (economy.progress.drinks || economy.progress.skewers || tray.length)) {
+    if (!orders.length && (this.waiters.crew.length || economy.progress.drinks || economy.progress.skewers || tray.length)) {
       return { text: 'Waiting for customers' }
     }
-    const food = orders[0]?.remaining[0] ?? 'noodles'
+    if (!pending && orders.length) return { text: 'Waiters delivering', food: orders[0].remaining[0] }
+    const food = pending ?? 'noodles'
     const target = map.counters[food]
     if (distance(player.pos, target) < config.reach.stall) {
       const action = { noodles: 'Cooking noodles', drink: 'Mixing a drink', skewer: 'Grilling skewers' }
@@ -216,34 +223,34 @@ export class Market extends Scene {
       counter.prepare(dt)
       if (counter.phase === 'cook') this.audio.play('bubble')
     }
-    if (counter.take()) {
-      if (full) tray.shift()
-      tray.push(food)
-      this.audio.play('pickup')
-    }
+    return food
   }
 
-  private serve() {
-    const { player, customers, map } = this
-    if (!player.tray.length) return
-    for (const guest of customers.orders) {
-      const table = map.tables[guest.seat]
-      if (distance(player.pos, table) > config.reach.table) continue
-      const before = guest.remaining.length
-      for (const food of [...guest.remaining]) {
-        const index = player.tray.indexOf(food)
-        if (index < 0) continue
-        player.tray.splice(index, 1)
-        guest.remaining.splice(guest.remaining.indexOf(food), 1)
-      }
-      if (guest.remaining.length < before) this.audio.play('serve')
-      if (guest.remaining.length) continue
-      guest.eating = config.time.eat
-      this.audio.play('happy')
-      this.audio.play('coins')
-      const { amount, bonus } = this.economy.sell(guest.order)
-      this.assets.sale(table, amount, bonus)
-      break
+  private deliver = (guest: Order, tray: Food[]) => {
+    const sale = this.customers.deliver(guest, tray)
+    if (!sale) return
+    this.audio.play('serve')
+    if (!sale.amount) return
+    this.audio.play('happy')
+    this.audio.play('coins')
+    this.assets.sale(this.map.tables[guest.seat], sale.amount, sale.bonus)
+  }
+
+  private service(dt: number) {
+    const { player, customers, waiters, economy, map, stalls } = this
+    const food = this.prepare(dt)
+    if (player.tray.length) {
+      const guest = customers.orders.find(g => distance(player.pos, map.tables[g.seat]) <= config.reach.table)
+      if (guest) this.deliver(guest, player.tray)
+    }
+    if (waiters.crew.length) {
+      waiters.update(dt, map, customers.orders, stalls, economy.progress.helpers, this.deliver)
+    }
+    // Leave a reserved dish on the counter until its waiter arrives.
+    if (food && !waiters.collecting(food) && stalls[food].take()) {
+      if (player.tray.length >= economy.stat('capacity')) player.tray.shift()
+      player.tray.push(food)
+      this.audio.play('pickup')
     }
   }
 
@@ -263,10 +270,10 @@ export class Market extends Scene {
     this.buyTime += dt
     if (this.buyTime < this.purchaseTime) return
     const pos = this.pad(buying)
-    const hire = buying === 'recruiter' ? economy.nextHire : undefined
-    if (!economy.purchase(buying, hire)) return
+    if (!economy.purchase(buying)) return
+    if (buying === 'waiters') this.waiters.hire(this.map, true)
     if (buying === 'table') player.pos = point(pos.x - config.reach.serveOffset, pos.y)
-    this.assets.purchase(buying, pos, hire)
+    this.assets.purchase(buying, pos)
     this.audio.play('purchase')
     this.boughtHere = buying
     this.buying = undefined
@@ -291,8 +298,7 @@ export class Market extends Scene {
       if (foot !== Math.floor(this.player.motion.stride * 2)) this.audio.play('step')
       this.customers.update(dt, this.map)
       if (this.customers.exits.some(exit => exit.sad && exit.age === 0)) this.audio.play('unhappy')
-      this.prepare(dt)
-      this.serve()
+      this.service(dt)
       this.shop(dt)
       this.cameraView.follow(this.map, this.player.pos, dt)
     }

@@ -1,4 +1,4 @@
-import { config, cycleLength, foods, stallUnlocks, type Food, type Skill, type Stat, type Upgrade } from './config'
+import { config, cycleLength, stallUnlocks, type Food, type Skill, type Stat, type Upgrade } from './config'
 import { load, save } from './saving'
 
 export class Economy {
@@ -27,7 +27,7 @@ export class Economy {
   }
 
   level(skill: Skill) {
-    return skill === 'recruiter' ? this.progress.helpers.length : this.progress.levels[skill]
+    return this.progress.levels[skill]
   }
 
   isOpen(food: Food) {
@@ -39,12 +39,17 @@ export class Economy {
     return this.progress.tables >= 2 && this.isOpen(food) && !this.progress.helpers.includes(food)
   }
 
-  get nextHire() { return foods.find(food => this.needsHelper(food)) }
+  hireHelper(food: Food) {
+    if (!this.needsHelper(food) || this.progress.cash < config.helperCost) return false
+    this.progress.helpers.push(food)
+    this.progress.cash -= config.helperCost
+    this.persist()
+    return true
+  }
 
   cost(item: Upgrade): number | undefined {
     if (item === 'table') return config.price.table[this.progress.tables - 1]
     if (item === 'drinks' || item === 'skewers') return this.progress[item] ? undefined : config.price[item]
-    if (item === 'recruiter' && !this.nextHire) return
     return config.upgrades[item].costs[this.level(item)]
   }
 
@@ -53,14 +58,10 @@ export class Economy {
     return cost !== undefined && this.progress.cash >= cost
   }
 
-  purchase(item: Upgrade, station?: Food) {
+  purchase(item: Upgrade) {
     const cost = this.cost(item)
     if (cost === undefined || this.progress.cash < cost) return false
-    if (item === 'recruiter') {
-      const food = station ?? this.nextHire
-      if (!food || !this.needsHelper(food)) return false
-      this.progress.helpers.push(food)
-    } else if (item === 'table') this.progress.tables++
+    if (item === 'table') this.progress.tables++
     else if (item === 'drinks' || item === 'skewers') this.progress[item] = true
     else this.progress.levels[item]++
     this.progress.cash -= cost
