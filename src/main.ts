@@ -1,8 +1,12 @@
 import { CANVAS, Game, Scale } from 'phaser'
 import { Market } from './market'
+import { config } from './config'
 
 function screenSize() {
-  const density = Math.min(window.devicePixelRatio || 1, 2, 2304 / Math.max(innerWidth, innerHeight))
+  // Bound the fill cost of the two canvas layers on high-DPI phones.
+  const camera = config.camera
+  const limit = matchMedia('(pointer: coarse)').matches ? camera.touchRatio : camera.pixelRatio
+  const density = Math.min(window.devicePixelRatio || 1, limit, camera.maxPixels / Math.max(innerWidth, innerHeight))
   return { width: Math.round(innerWidth * density), height: Math.round(innerHeight * density) }
 }
 

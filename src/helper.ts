@@ -1,8 +1,12 @@
-import type { NoodleStall } from './stalls'
+import type { Food } from './config'
+import type { Stall } from './stalls'
 
-// The red panda keeps one portion ready on the counter.
-export class Helper {
-  update(dt: number, stall: NoodleStall) {
-    if (stall.phase !== 'ready') stall.prepare(dt)
+// Each red panda keeps one portion ready at its own counter.
+export class Helpers {
+  update(dt: number, roster: Food[], stalls: Record<Food, Stall>) {
+    for (const food of roster) {
+      const stall = stalls[food]
+      if (stall.phase !== 'ready') stall.prepare(dt)
+    }
   }
 }

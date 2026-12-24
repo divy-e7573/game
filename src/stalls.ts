@@ -1,20 +1,22 @@
-import { config } from './config'
+import { config, type Food } from './config'
 
-export class NoodleStall {
+export class Stall {
   elapsed = 0
+  private total: number
+
+  constructor(food: Food) {
+    const { gather, cook, mix, grill } = config.time
+    this.total = gather + (food === 'drink' ? mix : food === 'skewer' ? grill : cook)
+  }
 
   get phase() {
-    if (this.elapsed >= config.time.gather + config.time.cook) return 'ready'
+    if (this.elapsed >= this.total) return 'ready'
     return this.elapsed < config.time.gather ? 'gather' : 'cook'
   }
 
-  get fraction() {
-    return this.elapsed / (config.time.gather + config.time.cook)
-  }
+  get fraction() { return this.elapsed / this.total }
 
-  prepare(dt: number) {
-    this.elapsed = Math.min(this.elapsed + dt, config.time.gather + config.time.cook)
-  }
+  prepare(dt: number) { this.elapsed = Math.min(this.elapsed + dt, this.total) }
 
   take() {
     if (this.phase !== 'ready') return false
